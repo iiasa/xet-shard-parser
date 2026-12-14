@@ -4312,6 +4312,7 @@ dependencies = [
  "aws-sdk-s3",
  "bytes",
  "futures",
+ "lz4_flex",
  "pyo3",
  "pyo3-asyncio",
  "redb",

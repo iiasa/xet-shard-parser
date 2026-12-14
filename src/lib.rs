@@ -15,6 +15,7 @@ use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata};
 mod blender;
 pub mod s3_client;
 mod verify;
+mod xorb_stream;
 use futures::StreamExt;
 use reqwest::Client;
 
@@ -1715,6 +1716,7 @@ pub fn with_dedup_expiry(py: Python<'_>, shard_bytes: &[u8], expiry_unix: u64) -
 #[pymodule]
 fn xet_shard_parser(_py: Python, m: &PyModule) -> PyResult<()> {
     m.add_class::<ShardIndex>()?;
+    m.add_class::<xorb_stream::XorbStreamVerifier>()?;
     m.add_function(wrap_pyfunction!(compute_shard_hash, m)?)?;
     m.add_function(wrap_pyfunction!(merge_shards, m)?)?;
     m.add_function(wrap_pyfunction!(add_footer_to_xorb, m)?)?;
