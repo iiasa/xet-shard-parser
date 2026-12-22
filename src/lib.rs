@@ -1702,6 +1702,57 @@ pub fn shard_xorb_hashes(py: Python<'_>, shard_bytes: &[u8]) -> PyResult<Vec<Str
     })
 }
 
+/// Every (file hash, file size) pair the shard declares.
+///
+/// The size of a file is a pure function of its merkle hash, so this is read once at
+/// shard upload and stored by hash in `xet_file_sizes`. Reading it here, from bytes the
+/// upload request already holds, avoids depending on the per-replica shard index, which
+/// is hydrated asynchronously and may not know the hash yet when the file is registered.
+#[pyfunction]
+pub fn shard_file_sizes(py: Python<'_>, shard_bytes: &[u8]) -> PyResult<Vec<(String, u64)>> {
+    py.allow_threads(|| {
+        file_sizes_from_shard(shard_bytes)
+            .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e))
+    })
+}
+
+/// The body of `shard_file_sizes`, without the Python layer, so it can be unit tested.
+fn file_sizes_from_shard(shard_bytes: &[u8]) -> Result<Vec<(String, u64)>, String> {
+    let shard = MDBMinimalShard::from_reader(&mut Cursor::new(shard_bytes), true, false)
+        .map_err(|e| format!("Parse error: {e:?}"))?;
+    let mut out = Vec::with_capacity(shard.num_files());
+    for i in 0..shard.num_files() {
+        if let Some(file_view) = shard.file(i) {
+            let file_info = mdb_shard::metadata_shard::file_structs::MDBFileInfo::from(file_view);
+            out.push((file_info.metadata.file_hash.hex(), file_info.file_size() as u64));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod file_size_tests {
+    use super::file_sizes_from_shard;
+
+    /// A shard this deployment really produced, for a 536,963-byte parquet file. The
+    /// size is what the uploading client recorded in the database for that content, so
+    /// agreement here means the parser reads the same number the file actually had.
+    const SHARD: &[u8] = include_bytes!("../tests/fixtures/single_file_shard.mdb");
+    const FILE_HASH: &str = "1595d9456515d805a7891503048db207f7c7cc226074de0874261bb9448eb828";
+    const FILE_SIZE: u64 = 536_963;
+
+    #[test]
+    fn reads_the_hash_and_size_of_every_file_in_a_shard() {
+        let sizes = file_sizes_from_shard(SHARD).expect("fixture should parse");
+        assert_eq!(sizes, vec![(FILE_HASH.to_string(), FILE_SIZE)]);
+    }
+
+    #[test]
+    fn rejects_bytes_that_are_not_a_shard() {
+        assert!(file_sizes_from_shard(b"not a shard").is_err());
+    }
+}
+
 /// Returns a copy of the shard with the footer's expiry set to `expiry_unix` (seconds).
 /// Used for /v1/chunks answers; the stored shard is not changed.
 #[pyfunction]
@@ -1726,6 +1777,7 @@ fn xet_shard_parser(_py: Python, m: &PyModule) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(xorb_chunk_list, m)?)?;
     m.add_function(wrap_pyfunction!(with_dedup_expiry, m)?)?;
     m.add_function(wrap_pyfunction!(shard_xorb_hashes, m)?)?;
+    m.add_function(wrap_pyfunction!(shard_file_sizes, m)?)?;
 
     Ok(())
 }
